@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Presentation Guide</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.min.js"></script>
+</head>
+<body>
+
+<div id="setup-screen" class="screen">
+  <div class="setup-card">
+    <h1>🎤 AI Presentation Guide</h1>
+    <p class="tagline">Practice against an AI that behaves like a real guide, interviewer or examiner — before you face the real one.</p>
+
+    <section>
+      <h2>1. Connect your AI</h2>
+      <p class="hint">Your key is stored only in your browser (localStorage) and sent directly from your browser to the provider's API. There is no backend — we never see it.</p>
+      <div class="row">
+        <label>Provider</label>
+        <select id="provider">
+          <option value="anthropic">Anthropic (Claude)</option>
+          <option value="openai">OpenAI</option>
+          <option value="openrouter">OpenRouter (any model)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>API key</label>
+        <input type="password" id="api-key" placeholder="sk-... / paste your key">
+      </div>
+      <div class="row">
+        <label>Model</label>
+        <input type="text" id="model-name" placeholder="e.g. claude-sonnet-4-5, gpt-4o, anthropic/claude-sonnet-4.5">
+      </div>
+    </section>
+
+    <section>
+      <h2>2. What are you preparing for?</h2>
+      <div class="row">
+        <label>Event type</label>
+        <select id="event-type">
+          <option value="seminar">Project / research seminar — I'll present slides</option>
+          <option value="interview">Job interview — review my resume against a JD</option>
+          <option value="oral">Oral exam / viva — quiz me on a topic</option>
+        </select>
+      </div>
+
+      <div id="seminar-fields" class="event-fields">
+        <p class="hint">Paste your slide content below, or upload a PDF export of your slides. The guide listens first, then questions you slide by slide.</p>
+        <div class="row">
+          <label>Upload slide PDF</label>
+          <input type="file" id="pdf-upload" accept="application/pdf">
+        </div>
+        <div class="row">
+          <label>Or paste slide content (one slide per "---")</label>
+          <textarea id="slide-text" rows="6" placeholder="Slide 1: Title&#10;...&#10;---&#10;Slide 2: Motivation&#10;..."></textarea>
+        </div>
+      </div>
+
+      <div id="interview-fields" class="event-fields hidden">
+        <p class="hint">Upload or paste the job description and your resume. The interviewer will ask questions matched to both.</p>
+        <div class="row">
+          <label>Job description (paste, or upload PDF)</label>
+          <input type="file" id="jd-upload" accept="application/pdf">
+          <textarea id="jd-text" rows="5" placeholder="Paste the job description here..."></textarea>
+        </div>
+        <div class="row">
+          <label>Your resume (paste, or upload PDF)</label>
+          <input type="file" id="resume-upload" accept="application/pdf">
+          <textarea id="resume-text" rows="5" placeholder="Paste your resume text here..."></textarea>
+        </div>
+      </div>
+
+      <div id="oral-fields" class="event-fields hidden">
+        <p class="hint">Describe the topic / syllabus scope. The examiner will ask you questions on it, like a viva.</p>
+        <div class="row">
+          <label>Topic / syllabus (paste, or upload PDF)</label>
+          <input type="file" id="topic-upload" accept="application/pdf">
+          <textarea id="topic-text" rows="6" placeholder="e.g. Digital Signal Processing: Z-transform, sampling theorem, FIR/IIR filters, DFT/FFT..."></textarea>
+        </div>
+      </div>
+
+      <div class="row">
+        <label>Time limit (minutes, optional)</label>
+        <input type="number" id="time-limit" min="1" placeholder="e.g. 10">
+      </div>
+    </section>
+
+    <section>
+      <h2>3. Describe your guide / evaluator</h2>
+      <p class="hint">This shapes how the AI behaves — just like real evaluators differ.</p>
+      <div class="row">
+        <label>Strictness</label>
+        <select id="strictness">
+          <option value="strict">Strict — probes every weak point, won't let vague answers slide</option>
+          <option value="balanced" selected>Balanced — fair but firm, pushes on the important gaps</option>
+          <option value="cool">Cool / supportive — encouraging, focuses on the big picture</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>Level of detail</label>
+        <select id="detail-level">
+          <option value="micro">Every minute detail — equations, assumptions, edge cases</option>
+          <option value="moderate" selected>Moderate — key methodology/experience, not every number</option>
+          <option value="macro">Big picture only — motivation, contribution, outcomes</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>Personality</label>
+        <select id="playfulness">
+          <option value="formal">Formal and serious</option>
+          <option value="neutral" selected>Neutral, professional</option>
+          <option value="playful">Playful, a bit informal, still sharp</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>Anything else about your guide / evaluator?</label>
+        <textarea id="custom-persona" rows="2" placeholder="e.g. 'always asks about real-world applications', 'external examiner who doesn't know my prior work', 'interrupts if I ramble'"></textarea>
+      </div>
+    </section>
+
+    <button id="start-btn" class="primary-btn">Join the meeting</button>
+    <p id="setup-error" class="error"></p>
+  </div>
+</div>
+
+<div id="meeting-screen" class="screen hidden">
+  <div class="meeting-bar">
+    <div class="meeting-title" id="meeting-title-text">Evaluation Meeting</div>
+    <div class="meeting-controls">
+      <button id="mic-toggle" class="icon-btn" title="Toggle voice input">🎙️</button>
+      <button id="speak-toggle" class="icon-btn active" title="Toggle guide voice output">🔊</button>
+      <button id="end-meeting-btn" class="danger-btn">End meeting &amp; get verdict</button>
+    </div>
+  </div>
+
+  <div class="tiles">
+    <div class="tile">
+      <div class="avatar guide-avatar">🧑‍🏫</div>
+      <div class="tile-label">Guide <span id="guide-status" class="status"></span></div>
+    </div>
+    <div class="tile">
+      <div class="avatar you-avatar">🙋</div>
+      <div class="tile-label">You</div>
+    </div>
+  </div>
+
+  <div id="transcript" class="transcript"></div>
+
+  <form id="chat-form" class="chat-input-row">
+    <textarea id="chat-input" rows="2" placeholder="Speak your part, or answer the guide's question..."></textarea>
+    <button type="submit" class="primary-btn">Send</button>
+  </form>
+</div>
+
+<div id="verdict-screen" class="screen hidden">
+  <div class="setup-card">
+    <h1>📋 Evaluation Summary</h1>
+    <div id="verdict-content"></div>
+    <button id="restart-btn" class="primary-btn">Start another session</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
