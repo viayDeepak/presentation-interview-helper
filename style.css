@@ -106,6 +106,93 @@ input:focus, select:focus, textarea:focus {
   border-color: var(--accent);
 }
 
+.hint.small { font-size: 12px; margin: 6px 0 0; }
+.hint a { color: var(--accent); }
+
+/* ---- Connection mode cards ---- */
+.mode-cards {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.mode-card {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+.mode-card:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(108,141,250,0.2);
+}
+.mode-card input { margin-top: 4px; accent-color: var(--accent); }
+.mode-card strong { font-size: 14.5px; }
+.mode-card p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--good);
+  border: 1px solid var(--good);
+  border-radius: 999px;
+  padding: 1px 8px;
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+
+.mode-panel { margin-top: 4px; }
+
+.signin-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.secondary-btn {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.secondary-btn:hover { background: #262c3a; }
+.secondary-btn:disabled { opacity: 0.5; cursor: default; }
+
+.link-btn {
+  background: none;
+  border: none;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0;
+}
+
+.signin-status { font-size: 13px; color: var(--muted); }
+.signin-status.ok { color: var(--good); }
+.signin-status.err { color: var(--danger); }
+
+#puter-model-custom { margin-top: 8px; }
+
+.why-not {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.why-not summary { cursor: pointer; }
+.why-not p { line-height: 1.5; margin: 8px 0 0; }
+
 .event-fields { margin-top: 10px; }
 .event-fields textarea { margin-top: 8px; }
 

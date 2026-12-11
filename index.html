@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AI Presentation Guide</title>
 <link rel="stylesheet" href="style.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://js.puter.com/v2/"></script>
 </head>
 <body>
 
@@ -15,24 +16,90 @@
     <p class="tagline">Practice against an AI that behaves like a real guide, interviewer or examiner — before you face the real one.</p>
 
     <section>
-      <h2>1. Connect your AI</h2>
-      <p class="hint">Your key is stored only in your browser (localStorage) and sent directly from your browser to the provider's API. There is no backend — we never see it.</p>
-      <div class="row">
-        <label>Provider</label>
-        <select id="provider">
-          <option value="anthropic">Anthropic (Claude)</option>
-          <option value="openai">OpenAI</option>
-          <option value="openrouter">OpenRouter (any model)</option>
-        </select>
+      <h2>1. Connect an AI</h2>
+      <p class="hint">No API key? Pick one of the sign-in options. Everything runs in your browser: this site has no server and never sees your login or key.</p>
+
+      <div class="mode-cards">
+        <label class="mode-card">
+          <input type="radio" name="connect-mode" value="puter" checked>
+          <div>
+            <strong>Sign in with Puter</strong> <span class="badge">No API key</span>
+            <p>Use GPT, Claude, Gemini, DeepSeek and more with one free account. New accounts get free starter credit; after that, usage is charged to your Puter account.</p>
+          </div>
+        </label>
+        <label class="mode-card">
+          <input type="radio" name="connect-mode" value="openrouter-oauth">
+          <div>
+            <strong>Sign in with OpenRouter</strong> <span class="badge">Free models</span>
+            <p>Sign up with Google, GitHub or email and use free models at no cost (about 50 requests a day; one practice session uses roughly 15–30).</p>
+          </div>
+        </label>
+        <label class="mode-card">
+          <input type="radio" name="connect-mode" value="apikey">
+          <div>
+            <strong>Use an API key</strong>
+            <p>Google Gemini (free key with your Google account), Anthropic, OpenAI or OpenRouter.</p>
+          </div>
+        </label>
       </div>
-      <div class="row">
-        <label>API key</label>
-        <input type="password" id="api-key" placeholder="sk-... / paste your key">
+
+      <div id="puter-panel" class="mode-panel">
+        <div class="signin-row">
+          <button type="button" id="puter-signin" class="secondary-btn">Sign in with Puter</button>
+          <span id="puter-status" class="signin-status"></span>
+        </div>
+        <div class="row">
+          <label for="puter-model">Model</label>
+          <select id="puter-model">
+            <option value="gpt-5.5">OpenAI: GPT-5.5</option>
+            <option value="claude-sonnet-5">Anthropic: Claude Sonnet 5</option>
+            <option value="gemini-3-flash-preview">Google: Gemini 3 Flash</option>
+            <option value="deepseek/deepseek-v4.1-flash">DeepSeek: V4.1 Flash</option>
+            <option value="custom">Other (type a model ID)…</option>
+          </select>
+          <input type="text" id="puter-model-custom" class="hidden" placeholder="Model ID from developer.puter.com/ai/models">
+        </div>
       </div>
-      <div class="row">
-        <label>Model</label>
-        <input type="text" id="model-name" placeholder="e.g. claude-sonnet-4-5, gpt-4o, anthropic/claude-sonnet-4.5">
+
+      <div id="openrouter-panel" class="mode-panel hidden">
+        <p class="hint">Sign in before filling in the rest of the form: you'll go to OpenRouter and come straight back here.</p>
+        <div class="signin-row">
+          <button type="button" id="or-signin" class="secondary-btn">Sign in with OpenRouter</button>
+          <span id="or-status" class="signin-status"></span>
+          <button type="button" id="or-signout" class="link-btn hidden">Sign out</button>
+        </div>
+        <div class="row">
+          <label for="or-model">Model</label>
+          <input type="text" id="or-model" value="openrouter/free">
+          <p class="hint small">"openrouter/free" picks an available free model for you. Any model ID ending in ":free" is also free.</p>
+        </div>
       </div>
+
+      <div id="apikey-panel" class="mode-panel hidden">
+        <div class="row">
+          <label for="provider">Provider</label>
+          <select id="provider">
+            <option value="gemini">Google Gemini (free key)</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="openai">OpenAI</option>
+            <option value="openrouter">OpenRouter</option>
+          </select>
+          <p id="gemini-key-hint" class="hint small">Get a free key: sign in with your Google account at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and paste it below.</p>
+        </div>
+        <div class="row">
+          <label for="api-key">API key</label>
+          <input type="password" id="api-key" placeholder="Paste your key" autocomplete="off">
+        </div>
+        <div class="row">
+          <label for="model-name">Model</label>
+          <input type="text" id="model-name" placeholder="gemini-3.5-flash">
+        </div>
+      </div>
+
+      <details class="why-not">
+        <summary>Why can't I just log in with my ChatGPT or Claude account?</summary>
+        <p>Anthropic doesn't allow other websites to use a Claude subscription. OpenAI's "Sign in with ChatGPT" only shares the plan of paid Plus/Pro users, and its open-source version is built for apps installed on your computer, not websites like this one. Puter and OpenRouter are the closest working options: one sign-in, many models.</p>
+      </details>
     </section>
 
     <section>
