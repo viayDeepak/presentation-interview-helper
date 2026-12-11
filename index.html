@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AI Presentation Guide</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0,0&display=block">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://js.puter.com/v2/"></script>
@@ -114,13 +115,13 @@
       </div>
 
       <div id="seminar-fields" class="event-fields">
-        <p class="hint">Paste your slide content below, or upload a PDF export of your slides. The guide listens first, then questions you slide by slide.</p>
+        <p class="hint">In the meeting you'll <strong>share your screen</strong> and present your slides out loud; the guide watches and listens like a real panel. Optionally, also give it your slide text below so it can read small text and equations exactly.</p>
         <div class="row">
-          <label>Upload slide PDF</label>
+          <label>Slide PDF (optional)</label>
           <input type="file" id="pdf-upload" accept="application/pdf">
         </div>
         <div class="row">
-          <label>Or paste slide content (one slide per "---")</label>
+          <label>Or paste slide text (optional, one slide per "---")</label>
           <textarea id="slide-text" rows="6" placeholder="Slide 1: Title&#10;...&#10;---&#10;Slide 2: Motivation&#10;..."></textarea>
         </div>
       </div>
@@ -185,6 +186,29 @@
         <label>Anything else about your guide / evaluator?</label>
         <textarea id="custom-persona" rows="2" placeholder="e.g. 'always asks about real-world applications', 'external examiner who doesn't know my prior work', 'interrupts if I ramble'"></textarea>
       </div>
+      <div class="row two-col">
+        <div>
+          <label for="guide-name">Guide's name (optional)</label>
+          <input type="text" id="guide-name" placeholder="e.g. Dr. Rao">
+        </div>
+        <div>
+          <label for="turn-mode">When should the guide speak?</label>
+          <select id="turn-mode">
+            <option value="3">When I pause for ~3 s (chatty)</option>
+            <option value="6" selected>When I pause for ~6 s (lets me finish)</option>
+            <option value="manual">Only when I click "Over to you"</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <label for="speech-lang">Your accent, for live captions</label>
+        <select id="speech-lang">
+          <option value="en-IN">English (India)</option>
+          <option value="en-US">English (US)</option>
+          <option value="en-GB">English (UK)</option>
+          <option value="en-AU">English (Australia)</option>
+        </select>
+      </div>
     </section>
 
     <button id="start-btn" class="primary-btn">Join the meeting</button>
@@ -193,32 +217,70 @@
 </div>
 
 <div id="meeting-screen" class="screen hidden">
-  <div class="meeting-bar">
-    <div class="meeting-title" id="meeting-title-text">Evaluation Meeting</div>
-    <div class="meeting-controls">
-      <button id="mic-toggle" class="icon-btn" title="Toggle voice input">🎙️</button>
-      <button id="speak-toggle" class="icon-btn active" title="Toggle guide voice output">🔊</button>
-      <button id="end-meeting-btn" class="danger-btn">End meeting &amp; get verdict</button>
+  <header class="meet-top">
+    <div class="meet-title">
+      <span id="meeting-title-text">Evaluation Meeting</span>
+      <span id="watch-indicator" class="watch-indicator hidden"><span class="ms">visibility</span> Guide can see your screen</span>
     </div>
+    <div class="meet-clock" id="meet-clock">00:00</div>
+  </header>
+
+  <div class="meet-body">
+    <main class="stage" id="stage">
+      <div class="screen-wrap hidden" id="screen-wrap">
+        <video id="screen-video" autoplay muted playsinline></video>
+        <div class="presenting-badge"><span class="ms">present_to_all</span> You're presenting</div>
+      </div>
+
+      <div class="tiles" id="tiles">
+        <div class="tile guide-tile" id="guide-tile" title="Click to stop the guide talking">
+          <div class="avatar-ring" id="guide-ring"><div class="avatar-circle" id="guide-initial">G</div></div>
+          <div class="tile-name"><span id="guide-name-label">Guide</span> <span class="ai-tag">AI</span></div>
+          <div class="tile-state" id="guide-state"></div>
+        </div>
+        <div class="tile you-tile" id="you-tile">
+          <video id="cam-video" autoplay muted playsinline class="hidden"></video>
+          <div class="avatar-circle you" id="you-avatar">You</div>
+          <div class="tile-name">You <span class="ms mic-ind" id="you-mic-ind">mic_off</span></div>
+        </div>
+      </div>
+
+      <div class="captions" id="captions">
+        <div class="cap-line guide" id="cap-guide"></div>
+        <div class="cap-line you" id="cap-you"></div>
+      </div>
+
+      <div class="toast hidden" id="toast"></div>
+    </main>
+
+    <aside class="side-panel" id="side-panel">
+      <div class="panel-head">
+        <span>In-call messages</span>
+        <button type="button" class="icon-plain" id="panel-close" aria-label="Close panel"><span class="ms">close</span></button>
+      </div>
+      <div id="transcript" class="transcript"></div>
+      <form id="chat-form" class="chat-input-row">
+        <textarea id="chat-input" rows="2" placeholder="Type instead of speaking…"></textarea>
+        <button type="submit" class="send-btn" aria-label="Send"><span class="ms">send</span></button>
+      </form>
+    </aside>
   </div>
 
-  <div class="tiles">
-    <div class="tile">
-      <div class="avatar guide-avatar">🧑‍🏫</div>
-      <div class="tile-label">Guide <span id="guide-status" class="status"></span></div>
+  <footer class="controls">
+    <div class="controls-side"><span id="turn-hint" class="turn-hint"></span></div>
+    <div class="controls-center">
+      <button type="button" class="ctl off" id="mic-toggle" title="Turn on microphone"><span class="ms">mic_off</span></button>
+      <button type="button" class="ctl off" id="cam-toggle" title="Turn on camera"><span class="ms">videocam_off</span></button>
+      <button type="button" class="ctl" id="present-toggle" title="Present your screen"><span class="ms">present_to_all</span></button>
+      <button type="button" class="ctl on" id="cc-toggle" title="Turn off captions"><span class="ms">closed_caption</span></button>
+      <button type="button" class="ctl on" id="speak-toggle" title="Mute the guide's voice"><span class="ms">volume_up</span></button>
+      <button type="button" class="ctl pill" id="handoff-btn" title="Hand over to the guide now"><span class="ms">front_hand</span><span>Over to you</span></button>
+      <button type="button" class="ctl end" id="end-meeting-btn" title="End the meeting and get your verdict"><span class="ms">call_end</span></button>
     </div>
-    <div class="tile">
-      <div class="avatar you-avatar">🙋</div>
-      <div class="tile-label">You</div>
+    <div class="controls-side right">
+      <button type="button" class="ctl plain on" id="chat-toggle" title="Show or hide messages"><span class="ms">chat</span></button>
     </div>
-  </div>
-
-  <div id="transcript" class="transcript"></div>
-
-  <form id="chat-form" class="chat-input-row">
-    <textarea id="chat-input" rows="2" placeholder="Speak your part, or answer the guide's question..."></textarea>
-    <button type="submit" class="primary-btn">Send</button>
-  </form>
+  </footer>
 </div>
 
 <div id="verdict-screen" class="screen hidden">

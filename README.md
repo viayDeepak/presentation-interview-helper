@@ -8,12 +8,18 @@ It's a single static web page. No backend, no server storing your data. Your sli
 
 ## What it does
 
+It works like a video call with your guide:
+
 1. **Connect an AI.** No API key needed (see below).
-2. **Pick the event**: a project/research seminar, a job interview, or an oral exam/viva.
-3. **Add your material**: slide PDF or text, a job description + resume, or a topic/syllabus.
-4. **Describe your guide**: strict or cool, nitpicky or big-picture, formal or playful, however your real evaluator behaves.
-5. **Join the meeting**: a chat (with optional voice in/out) where the AI plays that evaluator. It listens, interrupts, questions and pushes back like the real thing.
-6. **End the meeting**: get a structured verdict with strengths, gaps, the top fixes, and the tough questions to expect.
+2. **Pick the event**: a project/research seminar, a job interview, or an oral exam/viva, and add your material (optional slide PDF/text, a job description + resume, or a topic/syllabus).
+3. **Describe your guide**: strict or cool, nitpicky or big-picture, formal or playful, their name, and how quickly they jump in.
+4. **Join the call.** Click **Present** to share the window with your slides, turn on your mic, and present out loud, just like on Google Meet or Zoom.
+   - The guide **listens** (live captions via your browser's speech recognition) and **watches**: with each turn it gets screenshots of every slide you showed since it last spoke.
+   - When you pause (or click **Over to you**), it answers **out loud**: a question, a challenge, or just "okay, go on".
+   - Type in the message panel any time instead of speaking. Your camera, if you turn it on, stays on your screen and is never sent anywhere.
+5. **End the call**: get a structured verdict with strengths, gaps, slide fixes, the top 3 things to fix, and the tough questions to expect.
+
+**Best in Chrome or Edge on a computer.** Live speech captions need the Web Speech API (Chrome/Edge); screen sharing needs a desktop browser. To let the guide see your slides, use a model that accepts images (all the default choices do).
 
 ## Connecting an AI (no API key needed)
 
@@ -56,6 +62,8 @@ Sign-in options need the page served over `https://` or `localhost`; opening the
 - **Puter:** sign-in happens in Puter's own window; this page never sees your password.
 - **OpenRouter:** sign-in happens on openrouter.ai. The page receives a key tied to your OpenRouter account and keeps it in this browser's `localStorage` until you click **Sign out**. You can also revoke it anytime in your OpenRouter settings.
 - **Pasted API keys** are used for the session only and are not saved.
+- **Screenshots** of your shared screen go only to the AI you chose, with your turns. With Puter, they're saved in an `AI-Presentation-Guide` folder in your own Puter storage so the model can read them.
+- **Speech:** live captions use your browser's built-in speech recognition (in Chrome this is processed by Google). Your camera video never leaves your screen.
 - Your chosen connection, provider and model names are remembered in `localStorage` for convenience.
 - Don't use a key you care about on a shared computer.
 

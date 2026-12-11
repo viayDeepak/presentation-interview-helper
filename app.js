@@ -1,17 +1,24 @@
 /* AI Presentation Guide: all logic runs client-side. No backend.
  *
+ * The meeting works like a video call: you share your screen, present out loud, and the AI guide
+ * watches (screenshots of your shared screen) and listens (browser speech recognition), then
+ * answers out loud (browser speech synthesis).
+ *
  * Three ways to connect a model:
  *   1. Puter (puter.js): user signs in to a free Puter account, no API key; usage is billed
  *      to the user's own Puter account ("user-pays").
  *   2. OpenRouter OAuth (PKCE): user signs in to OpenRouter and the browser receives a key tied
  *      to their account; free ":free" models cost nothing.
  *   3. Bring-your-own API key: Gemini, Anthropic, OpenAI or OpenRouter.
- * Keys and logins go only from this page to the chosen provider. */
+ * Keys, logins, speech and screenshots go only from this page to the chosen provider
+ * (and, for live captions, the browser's own speech service). */
 
 (() => {
   "use strict";
 
-  // ---------- Helpers ----------
+  // ======================================================================
+  // Helpers
+  // ======================================================================
   const $ = (id) => document.getElementById(id);
 
   const store = {
@@ -33,12 +40,19 @@
     try { return JSON.stringify(err); } catch { return String(err); }
   }
 
+  function setIcon(btn, name) {
+    const icon = btn.querySelector(".ms");
+    if (icon) icon.textContent = name;
+  }
+
   if (window.pdfjsLib) {
     pdfjsLib.GlobalWorkerOptions.workerSrc =
       "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   }
 
-  // ---------- DOM ----------
+  // ======================================================================
+  // DOM
+  // ======================================================================
   const setupScreen = $("setup-screen");
   const meetingScreen = $("meeting-screen");
   const verdictScreen = $("verdict-screen");
@@ -49,7 +63,6 @@
     interview: $("interview-fields"),
     oral: $("oral-fields"),
   };
-
   const modePanels = {
     puter: $("puter-panel"),
     "openrouter-oauth": $("openrouter-panel"),
@@ -59,26 +72,43 @@
   const startBtn = $("start-btn");
   const setupError = $("setup-error");
 
+  // Meeting room
+  const stage = $("stage");
+  const screenWrap = $("screen-wrap");
+  const screenVideo = $("screen-video");
+  const camVideo = $("cam-video");
+  const youAvatar = $("you-avatar");
+  const youMicInd = $("you-mic-ind");
+  const guideRing = $("guide-ring");
+  const guideInitial = $("guide-initial");
+  const guideNameLabel = $("guide-name-label");
+  const guideState = $("guide-state");
+  const guideTile = $("guide-tile");
+  const capGuide = $("cap-guide");
+  const capYou = $("cap-you");
+  const captionsEl = $("captions");
+  const toastEl = $("toast");
+  const watchIndicator = $("watch-indicator");
+  const meetClock = $("meet-clock");
+  const meetingTitleText = $("meeting-title-text");
+  const turnHint = $("turn-hint");
+
+  const sidePanel = $("side-panel");
   const transcriptEl = $("transcript");
   const chatForm = $("chat-form");
   const chatInput = $("chat-input");
-  const endMeetingBtn = $("end-meeting-btn");
-  const micToggle = $("mic-toggle");
-  const speakToggle = $("speak-toggle");
-  const guideStatus = $("guide-status");
-  const meetingTitleText = $("meeting-title-text");
+
+  const micBtn = $("mic-toggle");
+  const camBtn = $("cam-toggle");
+  const presentBtn = $("present-toggle");
+  const ccBtn = $("cc-toggle");
+  const speakBtn = $("speak-toggle");
+  const handoffBtn = $("handoff-btn");
+  const endBtn = $("end-meeting-btn");
+  const chatBtn = $("chat-toggle");
 
   const verdictContent = $("verdict-content");
   const restartBtn = $("restart-btn");
-
-  // ---------- State ----------
-  let messages = []; // {role: 'user'|'assistant', content: string}; always starts with a user turn
-  let systemPrompt = "";
-  let settings = null; // {mode, provider, apiKey, model}
-  let speakOn = true;
-  let micOn = false;
-  let recognition = null;
-  let busy = false;
 
   // ======================================================================
   // Connection mode UI
@@ -97,6 +127,12 @@
     radio.addEventListener("change", () => showMode(currentMode()));
   });
 
+  function setStatus(el, text, kind) {
+    el.textContent = text;
+    el.classList.toggle("ok", kind === "ok");
+    el.classList.toggle("err", kind === "err");
+  }
+
   // ---------- Puter ----------
   const puterStatus = $("puter-status");
   const puterSigninBtn = $("puter-signin");
@@ -105,12 +141,6 @@
 
   function puterAvailable() {
     return typeof window.puter !== "undefined" && window.puter.auth && window.puter.ai;
-  }
-
-  function setStatus(el, text, kind) {
-    el.textContent = text;
-    el.classList.toggle("ok", kind === "ok");
-    el.classList.toggle("err", kind === "err");
   }
 
   async function refreshPuterStatus() {
@@ -225,7 +255,6 @@
     const code = params.get("code");
     if (!code) return;
 
-    // Clean the code out of the address bar whatever happens next.
     history.replaceState(null, "", callbackUrl());
 
     const verifier = session.get("apg_or_verifier");
@@ -313,8 +342,7 @@
         const pdfText = await extractPdfText(pdfFile);
         text = pasted ? `${pasted}\n\n${pdfText}` : pdfText;
       }
-      if (!text) throw new Error("Please paste your slide content or upload a slide PDF.");
-      return { type, slides: text };
+      return { type, slides: text }; // optional: the guide can also just watch the shared screen
     }
     if (type === "interview") {
       const jdFile = $("jd-upload").files[0];
@@ -356,22 +384,27 @@
 
   const EVENT_INTRO = {
     seminar: (m) =>
-      "This is a project / research seminar evaluation. The candidate will present their slides to you, one slide (or chunk) at a time, in their own words. " +
-      "Listen to each part, then ask questions about it the way a real guide or external evaluator would, before letting them move to the next slide. " +
-      "Here is the slide content they will be presenting (for your reference only; they will still explain it in their own words, so use it to judge accuracy and catch what they skip or get wrong):\n\n" +
-      m.slides,
+      "This is a project / research seminar evaluation. The candidate shares their screen and presents their slides out loud, one slide at a time. " +
+      "Listen and watch, then ask questions the way a real guide or external evaluator would before they move on." +
+      (m.slides
+        ? "\n\nThey also gave you the text of their slides, for reference only (use it to read small text and equations exactly and to catch what they skip or get wrong):\n\n" + m.slides
+        : "\n\nYou don't have their slide text; rely on what you see on the shared screen and what they say."),
     interview: (m) =>
-      "This is a job interview simulation. You are the interviewer. Ask questions appropriate to the role, drawing on the job description and the candidate's resume below. " +
-      "Mix behavioural, technical/role-specific, and resume-based questions. Push for specifics (what exactly they did, their role, the outcome) rather than accepting generic answers.\n\n" +
+      "This is a job interview simulation, held as a video call. You are the interviewer. Ask questions appropriate to the role, drawing on the job description and the candidate's resume below. " +
+      "Mix behavioural, technical/role-specific, and resume-based questions. Push for specifics (what exactly they did, their role, the outcome) rather than accepting generic answers. " +
+      "If they share their screen (for example to show a project), engage with what you see.\n\n" +
       `--- JOB DESCRIPTION ---\n${m.jd}\n\n--- CANDIDATE RESUME ---\n${m.resume}`,
     oral: (m) =>
-      "This is an oral exam / viva simulation. You are the examiner. Ask the candidate questions on the topic/syllabus below, one at a time, following up on their answers the way a real examiner probes understanding (not just definitions: ask them to apply, derive or compare where appropriate).\n\n" +
+      "This is an oral exam / viva simulation, held as a video call. You are the examiner. Ask the candidate questions on the topic/syllabus below, one at a time, following up on their answers the way a real examiner probes understanding (not just definitions: ask them to apply, derive or compare where appropriate). " +
+      "If they share their screen (for example a derivation or a diagram), engage with what you see.\n\n" +
       `--- TOPIC / SYLLABUS ---\n${m.topic}`,
   };
 
   function buildSystemPrompt(material, persona) {
     const parts = [
-      "You are role-playing as a human guide/evaluator in a live practice meeting with a student, held over what feels like a video call (you only exchange text or voice transcripts, not video).",
+      persona.guideName
+        ? `You are ${persona.guideName}, a human guide/evaluator in a live practice meeting with a student, held as a video call.`
+        : "You are a human guide/evaluator in a live practice meeting with a student, held as a video call.",
       EVENT_INTRO[material.type](material),
       "",
       "How you should behave:",
@@ -379,50 +412,151 @@
       `- ${DETAIL_TEXT[persona.detail]}`,
       `- ${PERSONALITY_TEXT[persona.playfulness]}`,
       persona.custom ? `- Additional instruction from the student about how you should behave: ${persona.custom}` : "",
-      persona.timeLimit ? `- The real event has a time limit of about ${persona.timeLimit} minutes. If they run long or ramble, nudge them to wrap up, the way an evaluator watching the clock would.` : "",
+      persona.timeLimit ? `- The real event has a time limit of about ${persona.timeLimit} minutes. Each turn tells you the elapsed time. If they run long or ramble, nudge them to wrap up, the way an evaluator watching the clock would.` : "",
+      "",
+      "How the call works:",
+      "- Each candidate turn is what they said out loud, captured by speech recognition. Expect recognition errors, especially in technical terms; interpret charitably and don't comment on transcription mistakes.",
+      "- When they share their screen, a turn may include screenshots of what they showed during that turn, in order (usually their slides). Cross-check what they say against what's on screen. Comment on slide design only when it matters (unreadable text, overcrowded slide, missing axis labels or units, equations without defined symbols).",
+      "- A turn may say the screen hasn't changed since you last saw it; then they're still on the same slide.",
+      "- Your reply is spoken aloud by a text-to-speech voice. Write plain conversational sentences: no markdown, no bullet points, no headings, no emoji. Keep it short enough to say in under 40 seconds.",
+      "- Real evaluators often let a presenter finish a point. If they're mid-explanation and nothing needs challenging yet, reply with a very short acknowledgement such as \"Okay, go on.\" or one quick clarifying question.",
       "",
       "Ground rules:",
       "- Stay in character as the evaluator for the whole session. Don't explain that you are an AI unless directly asked.",
-      "- Ask ONE main question or give ONE focused piece of feedback per turn. Real meetings are back-and-forth; don't dump long lists.",
-      "- When the student says something inaccurate, incomplete or vague, challenge it on the spot rather than waiting until the end.",
-      "- When the student does something well, you can briefly acknowledge it, but don't overpraise; stay credible.",
-      "- If the student seems to be wrapping up, ask 1-2 final questions before closing, rather than ending abruptly.",
-      "- Keep each turn short enough to be spoken aloud in under a minute.",
+      "- Ask ONE main question or give ONE focused piece of feedback per turn.",
+      "- When the candidate says something inaccurate, incomplete or vague, challenge it on the spot rather than waiting until the end.",
+      "- When they do something well, you can briefly acknowledge it, but don't overpraise; stay credible.",
+      "- If they seem to be wrapping up, ask 1-2 final questions before closing, rather than ending abruptly.",
       "- You will separately be asked for a structured final verdict at the end; until then, just run the meeting turn by turn.",
     ];
-    return parts.filter(Boolean).join("\n");
+    return parts.join("\n").replace(/\n{3,}/g, "\n\n");
   }
 
-  const OPENING_PROMPT =
-    "[The meeting has just started. Greet the candidate briefly in character and ask them to begin, per your instructions.]";
+  function openingPrompt(type) {
+    const ask = {
+      seminar: "ask them to share their screen with the Present button and start presenting",
+      interview: "start the interview",
+      oral: "start the viva",
+    }[type];
+    return `[The call has just started and the candidate has joined. Greet them in one or two short sentences, in character, and ${ask}.]`;
+  }
 
   const VERDICT_PROMPT =
-    "[The meeting is now over. Drop the in-character back-and-forth and give your final structured evaluation of the candidate's performance in this session, based on everything said. Use this exact structure with these headers:\n\n" +
+    "[The meeting is now over. Drop the in-character back-and-forth and give your final structured evaluation of the candidate's performance in this session, based on everything said and shown. This will be read on screen, not spoken. Use this exact structure with these headers:\n\n" +
     "OVERALL READINESS: <one of: Not ready / Needs work / Close / Ready>\n\n" +
     "STRENGTHS:\n- ...\n\n" +
     "WEAKNESSES / GAPS:\n- ...\n\n" +
+    "SLIDES (if they presented any): what to fix on specific slides\n- ...\n\n" +
     "TOP 3 THINGS TO FIX BEFORE THE REAL THING:\n1. ...\n2. ...\n3. ...\n\n" +
     "LIKELY TOUGH QUESTIONS THEY SHOULD PREPARE FOR:\n- ...\n\n" +
-    "Be honest and specific, citing what was actually said in this session, not generic advice.]";
+    "Be honest and specific, citing what was actually said and shown in this session, not generic advice.]";
 
   // ======================================================================
-  // Model calls
+  // Model calls (text + screenshots)
   // ======================================================================
+  // Internal message shape: {role: 'user'|'assistant', content: string, images?: [{dataUrl, base64, puterPath?}]}
+
   async function readError(res, label) {
     let body = "";
     try { body = await res.text(); } catch { /* ignore */ }
-    if (res.status === 401 || res.status === 403) return new Error(`${label}: the key or sign-in was rejected (${res.status}). ${body}`);
-    if (res.status === 429) return new Error(`${label}: rate limit reached (429). Free models allow a limited number of requests per day. ${body}`);
-    return new Error(`${label} error ${res.status}: ${body}`);
+    let err;
+    if (res.status === 401 || res.status === 403) err = new Error(`${label}: the key or sign-in was rejected (${res.status}). ${body}`);
+    else if (res.status === 429) err = new Error(`${label}: rate limit reached (429). Free models allow a limited number of requests per day. ${body}`);
+    else err = new Error(`${label} error ${res.status}: ${body}`);
+    err.status = res.status;
+    return err;
   }
 
-  async function callOpenAICompatible(url, key, model, allMessages, label) {
+  // Keep screenshots only in the most recent turns, so requests stay small.
+  function pruneImages(msgs, keepTurns) {
+    let kept = 0;
+    const out = [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.images && m.images.length) {
+        if (kept < keepTurns) {
+          kept++;
+          out.unshift(m);
+        } else {
+          out.unshift({ role: m.role, content: m.content + "\n[Earlier screenshot omitted.]" });
+        }
+      } else {
+        out.unshift(m);
+      }
+    }
+    return out;
+  }
+
+  function stripImages(msgs) {
+    return msgs.map((m) => ({ role: m.role, content: m.content }));
+  }
+
+  function toOpenAI(msgs) {
+    return msgs.map((m) => {
+      if (!m.images || !m.images.length) return { role: m.role, content: m.content };
+      return {
+        role: m.role,
+        content: [
+          { type: "text", text: m.content },
+          ...m.images.map((img) => ({ type: "image_url", image_url: { url: img.dataUrl } })),
+        ],
+      };
+    });
+  }
+
+  function toAnthropic(msgs) {
+    return msgs.map((m) => {
+      if (!m.images || !m.images.length) return { role: m.role, content: m.content };
+      return {
+        role: m.role,
+        content: [
+          ...m.images.map((img) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: img.base64 } })),
+          { type: "text", text: m.content },
+        ],
+      };
+    });
+  }
+
+  function toGemini(msgs) {
+    return msgs.map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [
+        ...((m.images || []).map((img) => ({ inlineData: { mimeType: "image/jpeg", data: img.base64 } }))),
+        { text: m.content },
+      ],
+    }));
+  }
+
+  async function toPuter(msgs) {
+    const out = [];
+    for (const m of msgs) {
+      if (!m.images || !m.images.length) {
+        out.push({ role: m.role, content: m.content });
+        continue;
+      }
+      const parts = [{ type: "text", text: m.content }];
+      for (const img of m.images) {
+        if (!img.puterPath) {
+          const blob = await (await fetch(img.dataUrl)).blob();
+          const item = await puter.fs.write(`AI-Presentation-Guide/screen-${Date.now()}-${Math.floor(Math.random() * 1e6)}.jpg`, blob, {
+            createMissingParents: true,
+          });
+          img.puterPath = item.path;
+        }
+        parts.push({ type: "file", puter_path: img.puterPath });
+      }
+      out.push({ role: m.role, content: parts });
+    }
+    return out;
+  }
+
+  async function callOpenAICompatible(url, key, model, wireMessages, label) {
     const res = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({
         model,
-        messages: [{ role: "system", content: systemPrompt }, ...allMessages],
+        messages: [{ role: "system", content: systemPrompt }, ...wireMessages],
         max_tokens: 1500,
       }),
     });
@@ -433,14 +567,12 @@
     return text;
   }
 
-  async function callModel(allMessages) {
+  async function callModelRaw(msgs) {
     const { mode, provider, apiKey, model } = settings;
 
     if (mode === "puter") {
-      const response = await puter.ai.chat(
-        [{ role: "system", content: systemPrompt }, ...allMessages],
-        { model, max_tokens: 1500 }
-      );
+      const wire = await toPuter(msgs);
+      const response = await puter.ai.chat([{ role: "system", content: systemPrompt }, ...wire], { model, max_tokens: 1500 });
       const content = response && response.message ? response.message.content : response;
       let text = "";
       if (typeof content === "string") text = content;
@@ -451,10 +583,9 @@
     }
 
     if (mode === "openrouter-oauth") {
-      return callOpenAICompatible("https://openrouter.ai/api/v1/chat/completions", apiKey, model, allMessages, "OpenRouter");
+      return callOpenAICompatible("https://openrouter.ai/api/v1/chat/completions", apiKey, model, toOpenAI(msgs), "OpenRouter");
     }
 
-    // API key mode
     if (provider === "gemini") {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -463,10 +594,7 @@
           headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: allMessages.map((m) => ({
-              role: m.role === "assistant" ? "model" : "user",
-              parts: [{ text: m.content }],
-            })),
+            contents: toGemini(msgs),
             generationConfig: { maxOutputTokens: 4096 },
           }),
         }
@@ -488,12 +616,7 @@
           "anthropic-version": "2023-06-01",
           "anthropic-dangerous-direct-browser-access": "true",
         },
-        body: JSON.stringify({
-          model,
-          max_tokens: 1500,
-          system: systemPrompt,
-          messages: allMessages.map((m) => ({ role: m.role, content: m.content })),
-        }),
+        body: JSON.stringify({ model, max_tokens: 1500, system: systemPrompt, messages: toAnthropic(msgs) }),
       });
       if (!res.ok) throw await readError(res, "Anthropic");
       const data = await res.json();
@@ -501,10 +624,24 @@
     }
 
     if (provider === "openai") {
-      return callOpenAICompatible("https://api.openai.com/v1/chat/completions", apiKey, model, allMessages, "OpenAI");
+      return callOpenAICompatible("https://api.openai.com/v1/chat/completions", apiKey, model, toOpenAI(msgs), "OpenAI");
     }
 
-    return callOpenAICompatible("https://openrouter.ai/api/v1/chat/completions", apiKey, model, allMessages, "OpenRouter");
+    return callOpenAICompatible("https://openrouter.ai/api/v1/chat/completions", apiKey, model, toOpenAI(msgs), "OpenRouter");
+  }
+
+  // Sends screenshots when the model can take them; falls back to text-only once if it can't.
+  async function callModel(msgs, { keepImageTurns = 2 } = {}) {
+    const hasImages = meeting.visionOk && msgs.some((m) => m.images && m.images.length);
+    if (!hasImages) return callModelRaw(stripImages(msgs));
+    try {
+      return await callModelRaw(pruneImages(msgs, keepImageTurns));
+    } catch (err) {
+      if (err.status === 401 || err.status === 403 || err.status === 429) throw err;
+      meeting.visionOk = false;
+      addSystemNote("This model can't see screenshots, so the guide is only listening now. To let it see your slides, pick a model that accepts images.");
+      return callModelRaw(stripImages(msgs));
+    }
   }
 
   // Resolve the chosen connection into settings, or throw a readable error.
@@ -527,19 +664,73 @@
   }
 
   // ======================================================================
-  // Transcript + speech
+  // Meeting state
   // ======================================================================
-  function renderMessage(role, text) {
-    const div = document.createElement("div");
-    div.className = `msg ${role === "assistant" ? "guide" : "you"}`;
-    div.textContent = text;
-    transcriptEl.appendChild(div);
-    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  let messages = [];
+  let systemPrompt = "";
+  let settings = null;
+  let persona = null;
+
+  const meeting = {
+    active: false,
+    busy: false,
+    startedAt: 0,
+    clockTimer: null,
+    timeLimitMin: 0,
+    // audio
+    micOn: false,
+    recognition: null,
+    recRunning: false,
+    pendingFinal: "",
+    interim: "",
+    silenceTimer: null,
+    turnDelayMs: 6000,
+    manualTurns: false,
+    lang: "en-IN",
+    // guide voice
+    speakOn: true,
+    guideSpeaking: false,
+    speakSafetyTimer: null,
+    voice: null,
+    // screen
+    presenting: false,
+    screenStream: null,
+    camStream: null,
+    sampler: null,
+    turnFrames: [],
+    lastSentFrame: null,
+    visionOk: true,
+    captionsOn: true,
+  };
+
+  // ======================================================================
+  // Transcript panel + captions
+  // ======================================================================
+  function guideName() {
+    return (persona && persona.guideName) || "Guide";
   }
 
-  function addMessage(role, text) {
-    messages.push({ role, content: text });
-    renderMessage(role, text);
+  function renderMessage(role, text, images) {
+    const div = document.createElement("div");
+    div.className = `msg ${role === "assistant" ? "guide" : "you"}`;
+    const who = document.createElement("span");
+    who.className = "who";
+    who.textContent = role === "assistant" ? guideName() : "You";
+    div.appendChild(who);
+    div.appendChild(document.createTextNode(text));
+    if (images && images.length) {
+      const thumbs = document.createElement("div");
+      thumbs.className = "thumbs";
+      images.forEach((img) => {
+        const el = document.createElement("img");
+        el.src = img.dataUrl;
+        el.alt = "Screenshot sent to the guide";
+        thumbs.appendChild(el);
+      });
+      div.appendChild(thumbs);
+    }
+    transcriptEl.appendChild(div);
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
   }
 
   function addSystemNote(text) {
@@ -550,59 +741,499 @@
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
   }
 
-  function setGuideStatus(text, active) {
-    guideStatus.textContent = text;
-    guideStatus.classList.toggle("speaking", !!active);
+  let toastTimer = null;
+  function toast(text, ms = 4000) {
+    toastEl.textContent = text;
+    toastEl.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.add("hidden"), ms);
   }
 
-  function speak(text) {
-    if (!speakOn || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.02;
-    utter.onstart = () => setGuideStatus("speaking...", true);
-    utter.onend = () => setGuideStatus("", false);
-    window.speechSynthesis.speak(utter);
+  function setCaption(el, label, text) {
+    el.innerHTML = "";
+    if (!text) {
+      el.classList.remove("show");
+      return;
+    }
+    const b = document.createElement("b");
+    b.textContent = label;
+    el.appendChild(b);
+    // Long text: show the tail, like live captions do.
+    const shown = text.length > 220 ? "…" + text.slice(-220) : text;
+    el.appendChild(document.createTextNode(shown));
+    el.classList.add("show");
   }
 
-  function setupRecognition() {
+  function updateYouCaption() {
+    setCaption(capYou, "You", (meeting.pendingFinal + " " + meeting.interim).trim());
+  }
+
+  function setGuideState(text, speaking) {
+    guideState.textContent = text;
+    guideRing.classList.toggle("speaking", !!speaking);
+  }
+
+  function updateTurnHint() {
+    if (!meeting.active) return;
+    if (meeting.busy) turnHint.textContent = `${guideName()} is thinking…`;
+    else if (meeting.guideSpeaking) turnHint.textContent = `${guideName()} is speaking · click their tile to interrupt`;
+    else if (!meeting.micOn) turnHint.textContent = "Mic off · type in the panel or turn it on";
+    else if (meeting.manualTurns) turnHint.textContent = "Listening · click Over to you for a response";
+    else turnHint.textContent = `Listening · replies after a ${Math.round(meeting.turnDelayMs / 1000)} s pause`;
+  }
+
+  // ======================================================================
+  // Clock
+  // ======================================================================
+  function fmt(sec) {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function elapsedSec() {
+    return (Date.now() - meeting.startedAt) / 1000;
+  }
+
+  function tickClock() {
+    const e = elapsedSec();
+    meetClock.textContent = meeting.timeLimitMin ? `${fmt(e)} / ${fmt(meeting.timeLimitMin * 60)}` : fmt(e);
+    meetClock.classList.toggle("over", !!meeting.timeLimitMin && e > meeting.timeLimitMin * 60);
+  }
+
+  // ======================================================================
+  // Screen sharing + screenshots
+  // ======================================================================
+  const frameCanvas = document.createElement("canvas");
+  const sigCanvas = document.createElement("canvas");
+  sigCanvas.width = 48;
+  sigCanvas.height = 27;
+
+  function frameSignature() {
+    const v = screenVideo;
+    if (!v.videoWidth) return null;
+    const ctx = sigCanvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(v, 0, 0, sigCanvas.width, sigCanvas.height);
+    const d = ctx.getImageData(0, 0, sigCanvas.width, sigCanvas.height).data;
+    const g = new Uint8Array(sigCanvas.width * sigCanvas.height);
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) g[j] = (d[i] * 3 + d[i + 1] * 6 + d[i + 2]) / 10;
+    return g;
+  }
+
+  function sigDiff(a, b) {
+    if (!a || !b) return 255;
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+    return sum / a.length;
+  }
+
+  function captureFrame(sig) {
+    const v = screenVideo;
+    if (!v.videoWidth) return null;
+    const scale = Math.min(1, 1440 / v.videoWidth);
+    frameCanvas.width = Math.round(v.videoWidth * scale);
+    frameCanvas.height = Math.round(v.videoHeight * scale);
+    frameCanvas.getContext("2d").drawImage(v, 0, 0, frameCanvas.width, frameCanvas.height);
+    const dataUrl = frameCanvas.toDataURL("image/jpeg", 0.78);
+    return { dataUrl, base64: dataUrl.split(",")[1], sig: sig || frameSignature() };
+  }
+
+  // Remember each distinct screen (slide) shown since the last turn was sent; keep the last 3.
+  function sampleScreen() {
+    if (!meeting.presenting) return;
+    const sig = frameSignature();
+    if (!sig) return;
+    const last = meeting.turnFrames[meeting.turnFrames.length - 1] || meeting.lastSentFrame;
+    if (last && sigDiff(sig, last.sig) < 3) return;
+    const frame = captureFrame(sig);
+    if (!frame) return;
+    meeting.turnFrames.push(frame);
+    if (meeting.turnFrames.length > 3) meeting.turnFrames.shift();
+  }
+
+  async function startPresenting() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      toast("Screen sharing isn't available in this browser. Use Chrome, Edge or Firefox on a computer.", 6000);
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false });
+    } catch (err) {
+      if (err && err.name !== "NotAllowedError") toast(`Couldn't share your screen: ${errMessage(err)}`, 6000);
+      return;
+    }
+    meeting.screenStream = stream;
+    meeting.presenting = true;
+    meeting.lastSentFrame = null;
+    meeting.turnFrames = [];
+    screenVideo.srcObject = stream;
+    screenWrap.classList.remove("hidden");
+    stage.classList.add("presenting");
+    presentBtn.classList.add("active-present");
+    presentBtn.title = "Stop presenting";
+    setIcon(presentBtn, "cancel_presentation");
+    watchIndicator.classList.toggle("hidden", !meeting.visionOk);
+    stream.getVideoTracks()[0].addEventListener("ended", stopPresenting);
+    meeting.sampler = setInterval(sampleScreen, 1500);
+    setTimeout(sampleScreen, 600);
+    addSystemNote("You started presenting. The guide sees screenshots of your screen with each turn.");
+    toast("Tip: share the window or tab with your slides, not this tab.");
+  }
+
+  function stopPresenting() {
+    if (!meeting.presenting) return;
+    meeting.presenting = false;
+    clearInterval(meeting.sampler);
+    if (meeting.screenStream) meeting.screenStream.getTracks().forEach((t) => t.stop());
+    meeting.screenStream = null;
+    screenVideo.srcObject = null;
+    screenWrap.classList.add("hidden");
+    stage.classList.remove("presenting");
+    presentBtn.classList.remove("active-present");
+    presentBtn.title = "Present your screen";
+    setIcon(presentBtn, "present_to_all");
+    watchIndicator.classList.add("hidden");
+    if (meeting.active) addSystemNote("You stopped presenting.");
+  }
+
+  presentBtn.addEventListener("click", () => (meeting.presenting ? stopPresenting() : startPresenting()));
+
+  // ======================================================================
+  // Camera (local preview only; never sent anywhere)
+  // ======================================================================
+  async function toggleCamera() {
+    if (meeting.camStream) {
+      meeting.camStream.getTracks().forEach((t) => t.stop());
+      meeting.camStream = null;
+      camVideo.srcObject = null;
+      camVideo.classList.add("hidden");
+      youAvatar.classList.remove("hidden");
+      camBtn.classList.add("off");
+      camBtn.title = "Turn on camera";
+      setIcon(camBtn, "videocam_off");
+      return;
+    }
+    try {
+      meeting.camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    } catch (err) {
+      toast(`Camera unavailable: ${errMessage(err)}`);
+      return;
+    }
+    camVideo.srcObject = meeting.camStream;
+    camVideo.classList.remove("hidden");
+    youAvatar.classList.add("hidden");
+    camBtn.classList.remove("off");
+    camBtn.title = "Turn off camera";
+    setIcon(camBtn, "videocam");
+  }
+  camBtn.addEventListener("click", toggleCamera);
+
+  // ======================================================================
+  // Listening (speech recognition) and turn-taking
+  // ======================================================================
+  function createRecognition() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return null;
     const r = new SR();
-    r.continuous = false;
-    r.interimResults = false;
-    r.lang = "en-US";
+    r.continuous = true;
+    r.interimResults = true;
+    r.lang = meeting.lang;
     r.onresult = (e) => {
-      const text = e.results[0][0].transcript;
-      chatInput.value = (chatInput.value ? chatInput.value + " " : "") + text;
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) meeting.pendingFinal = (meeting.pendingFinal + " " + t).trim();
+        else interim += t;
+      }
+      meeting.interim = interim.trim();
+      updateYouCaption();
+      armSilenceTimer();
+    };
+    r.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        setMic(false);
+        toast("Microphone access was blocked. Allow it in the address bar, or type in the panel instead.", 7000);
+      } else if (e.error === "audio-capture") {
+        setMic(false);
+        toast("No microphone found.", 5000);
+      }
     };
     r.onend = () => {
-      micOn = false;
-      micToggle.classList.remove("active");
+      meeting.recRunning = false;
+      // Browsers end recognition after silence or a network hiccup; keep listening while the mic is on.
+      if (meeting.active && meeting.micOn && !meeting.guideSpeaking) setTimeout(startListening, 250);
     };
     return r;
   }
 
-  micToggle.addEventListener("click", () => {
-    if (!recognition) recognition = setupRecognition();
-    if (!recognition) {
-      addSystemNote("Voice input isn't supported in this browser. Try Chrome, or just type.");
-      return;
+  function startListening() {
+    if (!meeting.active || !meeting.micOn || meeting.guideSpeaking || meeting.recRunning) return;
+    if (!meeting.recognition) meeting.recognition = createRecognition();
+    if (!meeting.recognition) return;
+    try {
+      meeting.recognition.start();
+      meeting.recRunning = true;
+    } catch { /* already started */ }
+  }
+
+  function stopListening() {
+    if (meeting.recognition && meeting.recRunning) {
+      try { meeting.recognition.stop(); } catch { /* not running */ }
     }
-    micOn = !micOn;
-    micToggle.classList.toggle("active", micOn);
-    if (micOn) recognition.start();
-    else recognition.stop();
+  }
+
+  function setMic(on) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (on && !SR) {
+      toast("Live speech isn't supported in this browser. Use Chrome or Edge, or type in the panel.", 7000);
+      on = false;
+    }
+    meeting.micOn = on;
+    micBtn.classList.toggle("off", !on);
+    micBtn.title = on ? "Turn off microphone" : "Turn on microphone";
+    setIcon(micBtn, on ? "mic" : "mic_off");
+    youMicInd.textContent = on ? "mic" : "mic_off";
+    youMicInd.classList.toggle("live", on);
+    if (on) startListening();
+    else {
+      stopListening();
+      clearTimeout(meeting.silenceTimer);
+    }
+    updateTurnHint();
+  }
+
+  micBtn.addEventListener("click", () => {
+    if (meeting.guideSpeaking) interruptGuide();
+    setMic(!meeting.micOn);
   });
 
-  speakToggle.addEventListener("click", () => {
-    speakOn = !speakOn;
-    speakToggle.classList.toggle("active", speakOn);
-    if (!speakOn && window.speechSynthesis) window.speechSynthesis.cancel();
+  function armSilenceTimer() {
+    clearTimeout(meeting.silenceTimer);
+    if (meeting.manualTurns) return;
+    meeting.silenceTimer = setTimeout(() => {
+      if ((meeting.pendingFinal + meeting.interim).trim()) sendTurn("pause");
+    }, meeting.turnDelayMs);
+  }
+
+  async function sendTurn(source, typedText) {
+    if (!meeting.active || meeting.busy) return;
+    clearTimeout(meeting.silenceTimer);
+
+    let said = typedText !== undefined ? typedText : (meeting.pendingFinal + " " + meeting.interim).trim();
+    if (typedText === undefined) {
+      meeting.pendingFinal = "";
+      meeting.interim = "";
+    }
+    if (!said && source !== "handoff") return;
+    if (!said) said = "[The candidate hands the floor to you without saying anything more.]";
+
+    // Screenshots of what was shown during this turn.
+    let images = [];
+    let screenNote = "";
+    if (meeting.presenting && meeting.visionOk) {
+      sampleScreen();
+      images = meeting.turnFrames.splice(0);
+      if (!images.length && !meeting.lastSentFrame) {
+        const f = captureFrame();
+        if (f) images = [f];
+      }
+      if (images.length) {
+        meeting.lastSentFrame = images[images.length - 1];
+        screenNote = `\n[${images.length} screenshot${images.length > 1 ? "s" : ""} of their shared screen from this turn attached, in order.]`;
+      } else {
+        screenNote = "\n[Their shared screen hasn't changed since the last screenshot you saw.]";
+      }
+    } else if (!meeting.presenting && eventType.value === "seminar") {
+      screenNote = "\n[They are not sharing their screen right now.]";
+    }
+
+    const timeNote = meeting.timeLimitMin ? `\n[Elapsed: ${fmt(elapsedSec())} of ${meeting.timeLimitMin} min.]` : "";
+    const content = said + screenNote + timeNote;
+
+    messages.push({ role: "user", content, images: images.map(({ dataUrl, base64 }) => ({ dataUrl, base64 })) });
+    renderMessage("user", said, images);
+    setTimeout(() => { if (!(meeting.pendingFinal + meeting.interim)) setCaption(capYou, "", ""); }, 1500);
+
+    await askGuide();
+  }
+
+  handoffBtn.addEventListener("click", () => {
+    if (meeting.guideSpeaking) interruptGuide();
+    sendTurn("handoff");
   });
 
   // ======================================================================
-  // Meeting flow
+  // Guide: thinking + speaking
+  // ======================================================================
+  function cleanForSpeech(text) {
+    return text
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/[*_#`>]+/g, "")
+      .replace(/\[(.*?)\]\((.*?)\)/g, "$1")
+      .replace(/^\s*[-•]\s+/gm, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function chunkText(text, max = 180) {
+    const sentences = text.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || [text];
+    const chunks = [];
+    let cur = "";
+    for (const s of sentences) {
+      if ((cur + s).length > max && cur) {
+        chunks.push(cur.trim());
+        cur = "";
+      }
+      cur += s;
+    }
+    if (cur.trim()) chunks.push(cur.trim());
+    return chunks;
+  }
+
+  function pickVoice() {
+    if (!("speechSynthesis" in window)) return null;
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices.length) return null;
+    const lang = meeting.lang.toLowerCase();
+    const score = (v) =>
+      (v.lang.toLowerCase() === lang ? 4 : v.lang.toLowerCase().startsWith("en") ? 2 : 0) +
+      (/natural|google|neural|online/i.test(v.name) ? 2 : 0);
+    return voices.slice().sort((a, b) => score(b) - score(a))[0];
+  }
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.onvoiceschanged = () => { meeting.voice = pickVoice(); };
+  }
+
+  function finishSpeaking() {
+    if (!meeting.guideSpeaking) return;
+    meeting.guideSpeaking = false;
+    clearTimeout(meeting.speakSafetyTimer);
+    setGuideState("", false);
+    setTimeout(() => { if (!meeting.guideSpeaking) setCaption(capGuide, "", ""); }, 2500);
+    updateTurnHint();
+    startListening();
+    if ((meeting.pendingFinal + meeting.interim).trim()) armSilenceTimer();
+  }
+
+  function interruptGuide() {
+    if (!meeting.guideSpeaking) return;
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    finishSpeaking();
+  }
+
+  guideTile.addEventListener("click", interruptGuide);
+
+  function speakGuide(text) {
+    const clean = cleanForSpeech(text);
+    setCaption(capGuide, guideName(), clean);
+    meeting.guideSpeaking = true;
+    stopListening(); // don't transcribe the guide's own voice
+    setGuideState("speaking", true);
+    updateTurnHint();
+
+    if (!meeting.speakOn || !("speechSynthesis" in window)) {
+      // No voice: leave the caption up for a reading-time pause, then listen again.
+      meeting.speakSafetyTimer = setTimeout(finishSpeaking, Math.min(9000, 1500 + clean.length * 25));
+      return;
+    }
+
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    if (!meeting.voice) meeting.voice = pickVoice();
+    const chunks = chunkText(clean);
+    let i = 0;
+    const next = () => {
+      if (!meeting.guideSpeaking) return;
+      if (i >= chunks.length) {
+        finishSpeaking();
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(chunks[i++]);
+      if (meeting.voice) u.voice = meeting.voice;
+      u.lang = meeting.voice ? meeting.voice.lang : meeting.lang;
+      u.rate = 1.03;
+      u.onend = next;
+      u.onerror = next;
+      synth.speak(u);
+    };
+    next();
+    // Safety net: some browsers never fire onend.
+    const words = clean.split(/\s+/).length;
+    meeting.speakSafetyTimer = setTimeout(finishSpeaking, (words / 2.2) * 1000 + 4000);
+  }
+
+  async function askGuide() {
+    meeting.busy = true;
+    handoffBtn.disabled = true;
+    setGuideState("thinking…", false);
+    updateTurnHint();
+    let reply = null;
+    try {
+      reply = await callModel(messages);
+    } catch (err) {
+      addSystemNote(`Couldn't reach the guide: ${errMessage(err)}`);
+      toast("The guide couldn't respond. See the message panel.", 5000);
+    } finally {
+      meeting.busy = false;
+      handoffBtn.disabled = false;
+      setGuideState("", false);
+    }
+    if (reply && meeting.active) {
+      messages.push({ role: "assistant", content: reply });
+      renderMessage("assistant", reply);
+      speakGuide(reply);
+    } else {
+      updateTurnHint();
+      if ((meeting.pendingFinal + meeting.interim).trim()) armSilenceTimer();
+    }
+  }
+
+  // ======================================================================
+  // Other controls
+  // ======================================================================
+  ccBtn.addEventListener("click", () => {
+    meeting.captionsOn = !meeting.captionsOn;
+    captionsEl.classList.toggle("off", !meeting.captionsOn);
+    ccBtn.classList.toggle("on", meeting.captionsOn);
+    ccBtn.title = meeting.captionsOn ? "Turn off captions" : "Turn on captions";
+    setIcon(ccBtn, meeting.captionsOn ? "closed_caption" : "closed_caption_disabled");
+  });
+
+  speakBtn.addEventListener("click", () => {
+    meeting.speakOn = !meeting.speakOn;
+    speakBtn.classList.toggle("on", meeting.speakOn);
+    speakBtn.classList.toggle("off", !meeting.speakOn);
+    speakBtn.title = meeting.speakOn ? "Mute the guide's voice" : "Unmute the guide's voice";
+    setIcon(speakBtn, meeting.speakOn ? "volume_up" : "volume_off");
+    if (!meeting.speakOn && meeting.guideSpeaking && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  });
+
+  function setPanel(open) {
+    sidePanel.classList.toggle("closed", !open);
+    chatBtn.classList.toggle("on", open);
+  }
+  chatBtn.addEventListener("click", () => setPanel(sidePanel.classList.contains("closed")));
+  $("panel-close").addEventListener("click", () => setPanel(false));
+
+  chatForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = chatInput.value.trim();
+    if (!text || meeting.busy) return;
+    chatInput.value = "";
+    if (meeting.guideSpeaking) interruptGuide();
+    sendTurn("typed", text);
+  });
+
+  chatInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      chatForm.requestSubmit();
+    }
+  });
+
+  // ======================================================================
+  // Join / leave
   // ======================================================================
   startBtn.addEventListener("click", async () => {
     setupError.textContent = "";
@@ -632,93 +1263,109 @@
     }
 
     startBtn.disabled = true;
-    startBtn.textContent = "Setting up...";
+    startBtn.textContent = "Joining…";
 
     try {
       const material = await gatherMaterial();
-      const persona = {
+      persona = {
         strictness: $("strictness").value,
         detail: $("detail-level").value,
         playfulness: $("playfulness").value,
         custom: $("custom-persona").value.trim(),
         timeLimit: $("time-limit").value.trim(),
+        guideName: $("guide-name").value.trim(),
       };
+      store.set("apg_guide_name", persona.guideName);
+      store.set("apg_turn_mode", $("turn-mode").value);
+      store.set("apg_speech_lang", $("speech-lang").value);
 
       systemPrompt = buildSystemPrompt(material, persona);
-      // The hidden opening turn keeps the history starting with a user message, which some APIs require.
-      messages = [{ role: "user", content: OPENING_PROMPT }];
+      messages = [{ role: "user", content: openingPrompt(material.type) }];
 
-      const titleMap = {
-        seminar: "Project Seminar Evaluation",
-        interview: "Mock Interview",
-        oral: "Oral Exam / Viva",
-      };
-      meetingTitleText.textContent = titleMap[material.type];
+      enterMeeting(material.type);
 
-      setupScreen.classList.add("hidden");
-      meetingScreen.classList.remove("hidden");
-      transcriptEl.innerHTML = "";
-      addSystemNote("Meeting started. The guide is joining…");
-
-      setGuideStatus("thinking...", true);
       const reply = await callModel(messages);
-      setGuideStatus("", false);
-      addMessage("assistant", reply);
-      speak(reply);
+      if (!meeting.active) return;
+      messages.push({ role: "assistant", content: reply });
+      renderMessage("assistant", reply);
+      setGuideState("", false);
+      speakGuide(reply);
     } catch (err) {
+      leaveMeeting();
       setupError.textContent = errMessage(err);
-      setupScreen.classList.remove("hidden");
       meetingScreen.classList.add("hidden");
-      setGuideStatus("", false);
+      setupScreen.classList.remove("hidden");
     } finally {
       startBtn.disabled = false;
       startBtn.textContent = "Join the meeting";
     }
   });
 
-  chatForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (busy) return;
-    const text = chatInput.value.trim();
-    if (!text) return;
-    chatInput.value = "";
-    addMessage("user", text);
-    busy = true;
-    setGuideStatus("thinking...", true);
-    try {
-      const reply = await callModel(messages);
-      addMessage("assistant", reply);
-      speak(reply);
-    } catch (err) {
-      addSystemNote(`Error reaching the model: ${errMessage(err)}`);
-    } finally {
-      setGuideStatus("", false);
-      busy = false;
-    }
-  });
+  function enterMeeting(type) {
+    const titleMap = {
+      seminar: "Project Seminar Evaluation",
+      interview: "Mock Interview",
+      oral: "Oral Exam / Viva",
+    };
+    meetingTitleText.textContent = titleMap[type];
+    guideNameLabel.textContent = guideName();
+    guideInitial.textContent = (guideName().replace(/^(dr|prof|mr|ms|mrs)\.?\s+/i, "")[0] || "G").toUpperCase();
 
-  chatInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      chatForm.requestSubmit();
-    }
-  });
+    const turnMode = $("turn-mode").value;
+    meeting.manualTurns = turnMode === "manual";
+    meeting.turnDelayMs = turnMode === "manual" ? 6000 : Number(turnMode) * 1000;
+    meeting.lang = $("speech-lang").value;
+    meeting.voice = pickVoice();
+    meeting.timeLimitMin = Number(persona.timeLimit) || 0;
+    meeting.visionOk = true;
+    meeting.pendingFinal = "";
+    meeting.interim = "";
+    meeting.recognition = null;
 
-  endMeetingBtn.addEventListener("click", async () => {
-    if (busy) return;
-    busy = true;
-    setGuideStatus("preparing verdict...", true);
+    transcriptEl.innerHTML = "";
+    setCaption(capGuide, "", "");
+    setCaption(capYou, "", "");
+    setupScreen.classList.add("hidden");
+    meetingScreen.classList.remove("hidden");
+    setPanel(window.innerWidth > 960);
+
+    meeting.active = true;
+    meeting.startedAt = Date.now();
+    tickClock();
+    meeting.clockTimer = setInterval(tickClock, 1000);
+
+    addSystemNote(`${guideName()} is joining…`);
+    setGuideState("joining…", false);
+    setMic(true);
+    updateTurnHint();
+  }
+
+  function leaveMeeting() {
+    meeting.active = false;
+    clearInterval(meeting.clockTimer);
+    clearTimeout(meeting.silenceTimer);
+    clearTimeout(meeting.speakSafetyTimer);
+    meeting.guideSpeaking = false;
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    meeting.micOn = false;
+    stopListening();
+    stopPresenting();
+    if (meeting.camStream) toggleCamera();
+    turnHint.textContent = "";
+  }
+
+  endBtn.addEventListener("click", async () => {
+    if (!meeting.active) return;
+    const history = messages.slice();
+    leaveMeeting();
+    meetingScreen.classList.add("hidden");
+    verdictScreen.classList.remove("hidden");
+    verdictContent.textContent = `${guideName()} is writing up your evaluation…`;
     try {
-      const verdict = await callModel([...messages, { role: "user", content: VERDICT_PROMPT }]);
+      const verdict = await callModel([...history, { role: "user", content: VERDICT_PROMPT }], { keepImageTurns: 3 });
       verdictContent.textContent = verdict;
-      meetingScreen.classList.add("hidden");
-      verdictScreen.classList.remove("hidden");
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
     } catch (err) {
-      addSystemNote(`Could not get a final verdict: ${errMessage(err)}`);
-    } finally {
-      setGuideStatus("", false);
-      busy = false;
+      verdictContent.textContent = `Couldn't get the final evaluation: ${errMessage(err)}`;
     }
   });
 
@@ -750,6 +1397,14 @@
 
     const om = store.get("apg_or_model");
     if (om) orModel.value = om;
+
+    const gn = store.get("apg_guide_name");
+    if (gn) $("guide-name").value = gn;
+    const tm = store.get("apg_turn_mode");
+    if (tm) $("turn-mode").value = tm;
+    const sl = store.get("apg_speech_lang");
+    if (sl) $("speech-lang").value = sl;
+    else if (/^en-(US|GB|AU|IN)$/i.test(navigator.language)) $("speech-lang").value = navigator.language;
 
     refreshOpenRouterStatus();
     refreshPuterStatus();
